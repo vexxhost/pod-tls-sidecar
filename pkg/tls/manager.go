@@ -26,6 +26,7 @@ import (
 	kubernetes "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/cache"
 
+	"github.com/vexxhost/pod-tls-sidecar/pkg/podinfo"
 	"github.com/vexxhost/pod-tls-sidecar/pkg/template"
 )
 
@@ -54,6 +55,8 @@ func NewManager(config *Config) (*Manager, error) {
 		return nil, err
 	}
 
+	prepareCertificate(certificate, values.PodInfo)
+
 	clientset, err := kubernetes.NewForConfig(config.RestConfig)
 	if err != nil {
 		return nil, err
@@ -81,6 +84,32 @@ func NewManager(config *Config) (*Manager, error) {
 	}
 
 	return mgr, nil
+}
+
+func prepareCertificate(certificate *cmv1.Certificate, podInfo podinfo.PodInfo) {
+	if len(certificate.OwnerReferences) == 0 && (certificate.Namespace == "" || certificate.Namespace == podInfo.Namespace) {
+		certificate.OwnerReferences = []metav1.OwnerReference{
+			{
+				APIVersion: "v1",
+				Kind:       "Pod",
+				Name:       podInfo.Name,
+				UID:        podInfo.UID,
+			},
+		}
+	}
+
+	if certificate.Spec.RevisionHistoryLimit == nil {
+		limit := int32(1)
+		certificate.Spec.RevisionHistoryLimit = &limit
+	}
+}
+
+func (m *Manager) secretName() string {
+	if m.certificate.Spec.SecretName != "" {
+		return m.certificate.Spec.SecretName
+	}
+
+	return m.certificate.Name
 }
 
 func (m *Manager) Create(ctx context.Context) error {
@@ -120,6 +149,10 @@ func (m *Manager) Create(ctx context.Context) error {
 
 	m.logger.Info("certificate ready")
 
+	if len(m.certificate.OwnerReferences) == 0 {
+		return nil
+	}
+
 	// Create patch with ownerReference so the secret is garbage collected
 	patch := []map[string]interface{}{
 		{
@@ -136,7 +169,7 @@ func (m *Manager) Create(ctx context.Context) error {
 	m.logger.Info("patching secret")
 
 	// Patch secret with ownerReference
-	_, err = m.secretClient.Patch(ctx, m.certificate.Name, types.JSONPatchType, patchBytes, metav1.PatchOptions{})
+	_, err = m.secretClient.Patch(ctx, m.secretName(), types.JSONPatchType, patchBytes, metav1.PatchOptions{})
 	return err
 }
 
@@ -150,7 +183,7 @@ func (m *Manager) Watch(ctx context.Context) {
 }
 
 func (m *Manager) watch(ctx context.Context) {
-	fieldSelector := fields.OneTermEqualSelector("metadata.name", m.certificate.Name).String()
+	fieldSelector := fields.OneTermEqualSelector("metadata.name", m.secretName()).String()
 
 	listWatcher := &cache.ListWatch{
 		ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
