@@ -12,6 +12,15 @@ based on the pod's identity.  This is useful in cases where you want to issue
 certificates for mTLS between pods, or when you need to control the certificate
 fields based on the pod's identity.
 
+## RBAC
+
+The sidecar service account needs:
+
+- `cert-manager.io` `certificates`: `get`, `list`, `create`, `watch`
+- core `secrets`: `get`, `list`, `patch`, `watch` (and `delete` on clusters with
+  the `OwnerReferencesPermissionEnforcement` admission plugin enabled, so the
+  sidecar can attach `ownerReferences` to the generated `Secret`)
+
 ## Creating a Release
 
 This project uses [semantic versioning](https://semver.org/) with version tags
